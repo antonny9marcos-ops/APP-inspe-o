@@ -24,3 +24,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Perfis de Chrome usados em testes (nunca versionar: guardam sessão)
+.chrome-test-profile*/
