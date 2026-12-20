@@ -12,6 +12,18 @@ interface UserRecord {
     ultimo_acesso?: string;
 }
 
+// Criar e excluir contas exige a service_role, então passa pela Edge Function
+// admin-users, que só atende administradores.
+const callAdminUsers = async (body: Record<string, unknown>) => {
+    const { error } = await supabase.functions.invoke('admin-users', { body });
+    if (!error) return;
+    // Em erro HTTP, a mensagem útil vem no corpo da resposta
+    const detail = error.context instanceof Response
+        ? await error.context.json().catch(() => null)
+        : null;
+    throw new Error(detail?.error || error.message);
+};
+
 export const UserManagement: React.FC = () => {
     const [users, setUsers] = useState<UserRecord[]>([]);
     const [isLoading, setIsLoading] = useState(true);
@@ -70,35 +82,14 @@ export const UserManagement: React.FC = () => {
         setMessage(null);
 
         try {
-            const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+            await callAdminUsers({
+                action: 'create',
+                nome: newName,
                 email: newEmail,
                 password: newPassword,
-                options: {
-                    data: {
-                        full_name: newName,
-                        role: newRole,
-                        setor: newRole === 'Inspetor' ? newSector : null,
-                    }
-                }
+                role: newRole,
+                setor: newSector,
             });
-
-            if (signUpError) throw signUpError;
-
-            const newUserId = signUpData?.user?.id;
-
-            // Garante que o perfil existe na tabela 'perfis' mesmo se o trigger falhar
-            if (newUserId) {
-                await supabase
-                    .from('perfis')
-                    .upsert({
-                        id: newUserId,
-                        nome: newName,
-                        role: newRole,
-                        setor: newRole === 'Inspetor' ? newSector : null,
-                        cargo: newRole,
-                        created_at: new Date().toISOString(),
-                    }, { onConflict: 'id' });
-            }
 
             showMessage('success', `✅ Usuário "${newName}" cadastrado com sucesso!`);
             setNewName('');
@@ -106,15 +97,7 @@ export const UserManagement: React.FC = () => {
             setNewPassword('');
             await fetchUsers();
         } catch (err: any) {
-            let errMsg = err.message || '';
-            if (errMsg.toLowerCase().includes('already registered') || errMsg.toLowerCase().includes('already exists')) {
-                errMsg = `O e-mail "${newEmail}" já está cadastrado no sistema. Escolha outro e-mail ou edite o usuário existente na lista.`;
-            } else if (errMsg.toLowerCase().includes('password')) {
-                errMsg = 'A senha deve conter pelo menos 6 caracteres.';
-            } else if (errMsg.toLowerCase().includes('rate limit')) {
-                errMsg = 'Muitas tentativas em pouco tempo. Aguarde alguns instantes.';
-            }
-            showMessage('error', errMsg);
+            showMessage('error', err.message || 'Erro ao cadastrar usuário.');
         } finally {
             setIsRegistering(false);
         }
@@ -153,11 +136,10 @@ export const UserManagement: React.FC = () => {
     };
 
     const handleDeleteUser = async (user: UserRecord) => {
-        if (!confirm(`Remover "${user.nome}" da lista de perfis?`)) return;
+        if (!confirm(`Excluir "${user.nome}"? O login será apagado e a pessoa perderá o acesso.`)) return;
         try {
-            const { error } = await supabase.from('perfis').delete().eq('id', user.id);
-            if (error) throw error;
-            showMessage('success', `Perfil de "${user.nome}" removido.`);
+            await callAdminUsers({ action: 'delete', id: user.id });
+            showMessage('success', `Usuário "${user.nome}" excluído.`);
             await fetchUsers();
         } catch (err: any) {
             showMessage('error', 'Erro ao remover: ' + err.message);
@@ -383,7 +365,7 @@ export const UserManagement: React.FC = () => {
                                     Alerta de Segurança
                                 </p>
                                 <p className="text-[11px] font-bold text-slate-400 leading-relaxed uppercase">
-                                    Certifique-se de desativar o "Public Signup" no dashboard do Supabase (Auth {'>'} Settings) para evitar cadastros externos.
+                                    Mantenha "Allow new users to sign up" desativado no Supabase. O cadastro por esta tela funciona sem ele.
                                 </p>
                             </div>
                         </div>
